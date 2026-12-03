@@ -91,7 +91,7 @@ function getGeminiConfig(requestApiKey = '') {
   return { apiKey, model };
 }
 
-async function callGemini({ apiKey, model, system, user, temperature = 0.2, json = true }) {
+async function callSingleGeminiModel({ apiKey, model, system, user, temperature, json }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const upstream = await fetch(endpoint, {
     method: 'POST',
@@ -108,18 +108,23 @@ async function callGemini({ apiKey, model, system, user, temperature = 0.2, json
   const payload = await upstream.json().catch(() => ({}));
   if (!upstream.ok) {
     const detail = payload.error?.message || `Gemini החזיר שגיאה ${upstream.status}`;
-    const error = new Error(upstream.status === 400 || upstream.status === 404
-      ? `בקשת Gemini נדחתה. בדקו את שם המודל וההגדרות: ${detail}`
-      : upstream.status === 401 || upstream.status === 403
-        ? `מפתח Gemini אינו תקף או שאין לו הרשאה: ${detail}`
-        : upstream.status === 429
-          ? `מכסת Gemini או מגבלת קצב: ${detail}`
-          : detail);
+    const error = new Error(
+      upstream.status === 400 || upstream.status === 404
+        ? `בקשת Gemini נדחתה. בדקו את שם המודל וההגדרות: ${detail}`
+        : upstream.status === 401 || upstream.status === 403
+          ? `מפתח Gemini אינו תקף או שאין לו הרשאה: ${detail}`
+          : upstream.status === 429
+            ? `מכסת Gemini או מגבלת קצב: ${detail}`
+            : detail
+    );
     error.statusCode = 502;
+    error.upstreamStatus = upstream.status;
     throw error;
   }
   const text = payload.candidates?.[0]?.content?.parts
-    ?.map((part) => part.text || '').join('').trim();
+    ?.map((part) => part.text || '')
+    .join('')
+    .trim();
   if (!text) {
     const reason = payload.promptFeedback?.blockReason;
     throw new Error(reason ? `Gemini חסם את הבקשה (${reason}).` : 'Gemini הגיב אך לא החזיר תוכן.');
@@ -127,6 +132,33 @@ async function callGemini({ apiKey, model, system, user, temperature = 0.2, json
   return text;
 }
 
+async function callGemini({ apiKey, model, system, user, temperature = 0.2, json = true }) {
+  const modelsToTry = Array.from(
+    new Set([model, 'gemini-2.5-flash-lite', 'gemini-2.0-flash'].filter(Boolean))
+  );
+  let lastError;
+
+  for (const currentModel of modelsToTry) {
+    try {
+      return await callSingleGeminiModel({
+        apiKey,
+        model: currentModel,
+        system,
+        user,
+        temperature,
+        json,
+      });
+    } catch (error) {
+      lastError = error;
+      const isTemporaryOverload = error.upstreamStatus === 503 || error.upstreamStatus === 429;
+      if (!isTemporaryOverload) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError;
+}
 async function handleAiRequest(request, response) {
   if (request.method !== 'POST') {
     sendJson(response, 405, { error: 'Method Not Allowed' });
