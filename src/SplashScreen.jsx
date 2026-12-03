@@ -15,10 +15,20 @@ export default function SplashScreen() {
   const [muted, setMuted] = useState(true);
   const closingRef = useRef(false);
   const videoRef = useRef(null);
+  const fallbackTimerRef = useRef(null);
+  const fadeTimerRef = useRef(null);
+
+  const clearTimers = useCallback(() => {
+    if (fallbackTimerRef.current) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+  }, []);
 
   const closeSplash = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
+    clearTimers();
 
     try {
       window.sessionStorage.setItem(SPLASH_STORAGE_KEY, '1');
@@ -27,10 +37,15 @@ export default function SplashScreen() {
     }
 
     setFadingOut(true);
-    window.setTimeout(() => {
+    fadeTimerRef.current = window.setTimeout(() => {
       setVisible(false);
     }, 500);
-  }, []);
+  }, [clearTimers]);
+
+  const handlePlaying = useCallback(() => {
+    clearTimers();
+    fallbackTimerRef.current = window.setTimeout(closeSplash, 25000);
+  }, [clearTimers, closeSplash]);
 
   const toggleMute = () => {
     if (!videoRef.current) return;
@@ -43,10 +58,13 @@ export default function SplashScreen() {
   };
 
   useEffect(() => {
-    if (!visible) return undefined;
-    const fallbackTimer = window.setTimeout(closeSplash, 12000);
-    return () => window.clearTimeout(fallbackTimer);
-  }, [visible, closeSplash]);
+    return () => {
+      clearTimers();
+      if (fadeTimerRef.current) {
+        window.clearTimeout(fadeTimerRef.current);
+      }
+    };
+  }, [clearTimers]);
 
   if (!visible) return null;
 
@@ -63,7 +81,8 @@ export default function SplashScreen() {
         autoPlay
         muted={muted}
         playsInline
-        preload="auto"
+        preload="metadata"
+        onPlaying={handlePlaying}
         onEnded={closeSplash}
         onError={closeSplash}
         className="h-full w-full object-cover object-center"
